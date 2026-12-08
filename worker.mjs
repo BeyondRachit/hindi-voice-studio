@@ -56,39 +56,43 @@ function safeText(value, limit) {
   return typeof value === "string" && value.length <= limit ? value.trim() : "";
 }
 
-async function gemini(path, body, key) {
+async function router(path, body, env) {
   try {
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/" + path, {
+    const response = await fetch(new URL("/v1/" + path, env.FREELLMAPI_URL), {
       method: "POST",
-      headers: {"Content-Type": "application/json", "x-goog-api-key": key},
+      headers: {"Content-Type": "application/json", Authorization: "Bearer " + env.FREELLMAPI_KEY},
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(100_000),
+      redirect: "error",
+      signal: AbortSignal.timeout(90_000),
     });
-    if (response.status === 429) return failure(429, "GEMINI_QUOTA", "Gemini rate limit or free quota reached.", "Wait and retry. If the daily quota is exhausted, wait for the next reset.");
-    if ([401, 403, 404].includes(response.status)) return failure(502, "GEMINI_ACCESS", "The Gemini project could not access this model.", "Check the key, its API restrictions, and model availability in Google AI Studio.");
-    if (!response.ok) return failure(502, "GEMINI_RESPONSE", "Gemini could not complete this request.", "Try a shorter input or choose the other TTS model.");
-    return await response.json();
+    if (response.status === 429) return failure(429, "ROUTER_QUOTA", "FreeLLMAPI rate limit or free quota reached.", "Wait and retry. If the daily quota is exhausted, wait for the next reset.");
+    if ([401, 403, 404].includes(response.status)) return failure(502, "ROUTER_ACCESS", "FreeLLMAPI denied access to this route.", "Check your unified key and the route in the FreeLLMAPI dashboard.");
+    if (!response.ok) return failure(502, "ROUTER_RESPONSE", "FreeLLMAPI could not complete this request.", "Try a shorter input or choose the other TTS model.");
+    return response;
   } catch {
-    return failure(504, "GEMINI_CONNECTION", "Gemini did not send a usable reply in time.", "Wait a moment and try again with a shorter input.");
+    return failure(504, "ROUTER_CONNECTION", "FreeLLMAPI did not send a usable reply in time.", "Wait a moment and try again with a shorter input.");
   }
 }
 
-async function draft(body, key) {
+async function draft(body, env) {
   const topic = safeText(body.topic, 400);
   const facts = safeText(body.facts, 1600);
   if (!topic || (body.facts !== undefined && (typeof body.facts !== "string" || body.facts.length > 1600))) {
     return failure(400, "DRAFT_INPUT", "The topic or notes are invalid.", "Enter a topic up to 400 characters and notes up to 1,600 characters.");
   }
-  const result = await gemini("models/gemini-3.8-flash:generateContent", {
-    systemInstruction: {parts: [{text: instructions}]},
-    contents: [{parts: [{text: JSON.stringify({topic, facts})}]}],
-    generationConfig: {maxOutputTokens: 2400},
-  }, key);
-  if (result instanceof Response) return result;
-  const script = (result.candidates?.[0]?.content?.parts ?? []).filter(part => !part.thought)
-    .map(part => part.text ?? "").join("").trim();
+  const result = await router("chat/completions", {
+    model: "auto:free-voice-scripts",
+    messages: [{role: "system", content: instructions}, {role: "user", content: JSON.stringify({topic, facts})}],
+    max_tokens: 1800,
+    reasoning_effort: "minimal",
+  }, env);
+  if (!result.ok) return result;
+  const payload = await result.json().catch(() => ({}));
+  const choice = payload.choices?.[0];
+  const script = typeof choice?.message?.content === "string" && choice.finish_reason !== "length"
+    ? choice.message.content.trim() : "";
   if (!script || script.length > 5000 || !/[\u0900-\u097F]/u.test(script)) {
-    return failure(502, "DRAFT_EMPTY", "Gemini did not return usable Hindi narration.", "Rephrase the topic and try again.");
+    return failure(502, "DRAFT_EMPTY", "FreeLLMAPI did not return usable Hindi narration.", "Rephrase the topic and try again.");
   }
   return Response.json({script, words: script.split(/\s+/u).length}, {headers: noStore});
 }
@@ -110,36 +114,38 @@ function wavDuration(bytes) {
   return byteRate && size ? (size / byteRate).toFixed(1) : null;
 }
 
-async function render(body, key) {
+async function render(body, env) {
   const script = safeText(body.script, 5000);
   if (!script || !models.has(body.model) || !voices.has(body.voice) || !delivery.has(body.style)) {
     return failure(400, "VOICE_INPUT", "The narration or voice settings are invalid.", "Enter narration up to 5,000 characters and select a model, voice and delivery.");
   }
-  const result = await gemini("interactions", {
+  const result = await router("audio/speech", {
     model: body.model,
-    store: false,
-    input: [{type: "user_input", content: [{
-      type: "text", text: script,
-      annotations: [{type: "speech_metadata", style: delivery.get(body.style) + " Read Roman Hindi with Hindi pronunciation."}],
-    }]}],
-    response_format: {type: "audio"},
-    generation_config: {speech_config: [{voice: body.voice}]},
-  }, key);
-  if (result instanceof Response) return result;
-  const audio = result.steps?.filter(step => step.type === "model_output")
-    .flatMap(step => step.content ?? []).findLast(part => part.type === "audio")?.data;
-  let bytes;
-  try {
-    if (audio) bytes = Uint8Array.from(atob(audio), character => character.charCodeAt(0));
-  } catch {
-    // Report invalid upstream audio using the same response as missing audio.
+    voice: body.voice,
+    response_format: "wav",
+    input: delivery.get(body.style) + " Read Roman Hindi with Hindi pronunciation. Speak only the script below.\n\n" + script,
+  }, env);
+  if (!result.ok) return result;
+  if (result.headers.get("X-Provider") !== "google") {
+    await result.body?.cancel();
+    return failure(502, "VOICE_PROVIDER", "FreeLLMAPI returned an unexpected provider.",
+      "Configure the selected TTS model as a Google-only free route.");
   }
+  const bytes = await result.arrayBuffer().then(buffer => new Uint8Array(buffer)).catch(() => null);
   const duration = bytes && wavDuration(bytes);
-  if (!duration) return failure(502, "WAV_INVALID", "Gemini did not return a valid WAV.", "Try a shorter narration or select the other TTS model.");
+  if (!duration) return failure(502, "WAV_INVALID", "FreeLLMAPI did not return a valid WAV.", "Try a shorter narration or select the other TTS model.");
   return new Response(bytes, {headers: {
     ...noStore, "Content-Type": "audio/wav", "Content-Disposition": 'attachment; filename="voiceover.wav"',
     "X-Audio-Duration": duration,
   }});
+}
+
+function routerReady(env) {
+  try {
+    return Boolean(env.FREELLMAPI_KEY && new URL(env.FREELLMAPI_URL).protocol === "https:");
+  } catch {
+    return false;
+  }
 }
 
 export default {
@@ -147,20 +153,20 @@ export default {
     const {pathname} = new URL(request.url);
     if (!pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     if (pathname === "/api/status" && request.method === "GET") {
-      return Response.json({router: Boolean(env.GEMINI_API_KEY && env.STUDIO_ACCESS_TOKEN)}, {headers: noStore});
+      return Response.json({router: Boolean(routerReady(env) && env.STUDIO_ACCESS_TOKEN)}, {headers: noStore});
     }
     if (!["/api/draft", "/api/render"].includes(pathname) || request.method !== "POST") {
       return failure(404, "STUDIO_ROUTE", "The requested action is unavailable.", "Reload the Studio and retry.");
     }
-    if (!env.GEMINI_API_KEY || !env.STUDIO_ACCESS_TOKEN) {
-      return failure(503, "STUDIO_SETUP", "Cloud secrets have not been configured.", "Set the Gemini key and Studio passphrase in Cloudflare Workers.");
+    if (!routerReady(env) || !env.STUDIO_ACCESS_TOKEN) {
+      return failure(503, "STUDIO_SETUP", "Cloud secrets have not been configured.", "Set the FreeLLMAPI HTTPS URL, unified key and Studio passphrase in Cloudflare Workers.");
     }
     if (!await authorized(request, env.STUDIO_ACCESS_TOKEN)) {
       return failure(401, "STUDIO_LOCKED", "Enter your Studio passphrase.", "Use the passphrase set in the Cloudflare Worker settings.");
     }
     const body = request.headers.get("Content-Type")?.split(";")[0] === "application/json" && await readJson(request);
     if (!body) return failure(400, "STUDIO_INPUT", "Invalid or oversized request.", "Shorten the input and try again.");
-    return pathname === "/api/draft" ? draft(body, env.GEMINI_API_KEY) : render(body, env.GEMINI_API_KEY);
+    return pathname === "/api/draft" ? draft(body, env) : render(body, env);
   },
 };
 

@@ -143,7 +143,7 @@ async function updateStatus() {
     if (!response.ok) throw new Error();
     const status = await response.json();
     el("routerStatus").classList.toggle("ready", status.router);
-    el("routerStatus").textContent = status.router ? "Cloud configured" : "Cloud setup pending";
+    el("routerStatus").textContent = status.router ? "FreeLLMAPI configured" : "Cloud setup pending";
   } catch {
     el("routerStatus").classList.remove("ready");
     el("routerStatus").textContent = "Studio disconnected";
@@ -279,7 +279,7 @@ el("voice-form").addEventListener("submit", async event => {
 
 options(model, models);
 options(speaker, voices);
-el("engineHint").textContent = "Hindi and Roman Hindi narration through Gemini.";
+el("engineHint").textContent = "Hindi and Roman Hindi narration through FreeLLMAPI.";
 countWords();
 updateStatus();
 window.addEventListener("focus", updateStatus);
