@@ -105,31 +105,60 @@ async function importText(file) {
   autoGenerate();
 }
 
-async function request(path, data) {
-  const token = el("accessToken").value.trim();
-  if (!token) {
-    el("accessToken").focus();
-    throw new Error("Enter your Studio passphrase.");
-  }
+async function google(path, data) {
+  const key = el("accessToken").value.trim();
+  if (!key) throw new Error("Enter your own Gemini API key.");
   let result;
   try {
-    result = await fetch(path, {
+    result = await fetch("https://generativelanguage.googleapis.com/v1beta/" + path, {
       method: "POST",
-      headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
+      headers: {"Content-Type": "application/json", "x-goog-api-key": key},
       body: JSON.stringify(data),
+      redirect: "error",
+      signal: AbortSignal.timeout(100000),
     });
   } catch {
-    throw Object.assign(new Error("Voice Studio stopped responding."), {
-      solution: "Check your internet connection, reload this page, and retry.", code: "STUDIO_CONNECTION",
+    throw Object.assign(new Error("Could not reach Gemini."), {
+      code: "CONNECTION_ERROR", solution: "Check your internet connection and retry.",
     });
   }
   if (!result.ok) {
-    const details = await result.json().catch(() => ({}));
-    throw Object.assign(new Error(details.error || "Request failed."), {
-      solution: details.solution || "Retry once, or choose the other TTS model.", code: details.code || "HTTP_" + result.status,
+    const quota = result.status === 429;
+    const access = [400, 401, 403, 404].includes(result.status);
+    throw Object.assign(new Error(quota ? "Gemini quota or rate limit reached." : "Gemini could not complete the request."), {
+      code: "GEMINI_HTTP_" + result.status,
+      solution: quota ? "Wait for the rate limit or daily quota to reset." :
+        access ? "Verify your key, model access and project quota in Google AI Studio." : "Retry in a moment.",
     });
   }
-  return result;
+  return result.json();
+}
+
+async function request(path, data) {
+  if (path === "/api/draft") {
+    const response = await google("models/gemini-3.8-flash:generateContent", {
+      systemInstruction: {parts: [{text: "Write only 90–110 words of spoken Hindi in Devanagari for a 40–50 second short. Open with a specific hook, tell one clear cause-and-effect story and pay off the hook in the ending. Preserve dates, places and source facts and leave out unsupported claims. Use short sentences and no headings or notes."}]},
+      contents: [{parts: [{text: JSON.stringify(data)}]}],
+      generationConfig: {maxOutputTokens: 2400},
+    });
+    const script = (response.candidates?.[0]?.content?.parts ?? []).filter(part => !part.thought).map(part => part.text ?? "").join("").trim();
+    if (!script || script.length > 5000) throw new Error("Gemini returned no usable script. Try a clearer topic.");
+    return Response.json({script, words: script.split(/\s+/u).length});
+  }
+  const styles = {warm: "Warm conversational delivery", calm: "Calm and steady", upbeat: "Lively Hindi narrator with expressive pauses"};
+  const response = await google("interactions", {
+    model: data.model, store: false,
+    input: [{type: "user_input", content: [{type: "text", text: data.script,
+      annotations: [{type: "speech_metadata", style: styles[data.style] + ". Read Roman Hindi with natural Hindi pronunciation."}]}]}],
+    response_format: {type: "audio"},
+    generation_config: {speech_config: [{voice: data.voice}]},
+  });
+  const encoded = response.steps?.filter(step => step.type === "model_output")
+    .flatMap(step => step.content ?? []).findLast(part => part.type === "audio")?.data;
+  if (!encoded) throw new Error("Gemini returned no audio. Try a shorter script or the other voice model.");
+  const audio = atob(encoded);
+  if (audio.slice(0, 4) !== "RIFF" || audio.slice(8, 12) !== "WAVE") throw new Error("Gemini did not return a WAV file.");
+  return new Response(Uint8Array.from(audio, char => char.charCodeAt(0)), {headers: {"Content-Type": "audio/wav"}});
 }
 
 function playTrack(src, label) {
@@ -138,23 +167,14 @@ function playTrack(src, label) {
   el("trackName").textContent = label;
 }
 
-async function updateStatus() {
-  try {
-    const response = await fetch("/api/status");
-    if (!response.ok) throw new Error();
-    const status = await response.json();
-    online = status.router === true;
-    setBusy(busy);
-    el("routerStatus").classList.toggle("ready", online);
-    el("routerStatus").textContent = status.router ? "FreeLLMAPI online" : "FreeLLMAPI offline";
-  } catch {
-    online = false;
-    setBusy(busy);
-    el("routerStatus").classList.remove("ready");
-    el("routerStatus").textContent = "Studio disconnected";
-  }
+function updateStatus() {
+  online = Boolean(el("accessToken").value.trim());
+  el("routerStatus").classList.toggle("ready", online);
+  el("routerStatus").textContent = online ? "Key entered" : "Enter your Gemini API key";
+  setBusy(busy);
 }
 
+el("accessToken").addEventListener("input", updateStatus);
 script.addEventListener("input", countWords);
 el("uploadBtn").addEventListener("click", () => upload.click());
 upload.addEventListener("change", async () => {
@@ -261,7 +281,7 @@ el("voice-form").addEventListener("submit", async event => {
       script: script.value.trim(), model: model.value, voice: speaker.value, style: style.value,
     });
     const newUrl = URL.createObjectURL(await response.blob());
-    playTrack(newUrl, label + " · " + response.headers.get("X-Audio-Duration") + " s");
+    playTrack(newUrl, label);
     if (resultUrl) URL.revokeObjectURL(resultUrl);
     resultUrl = newUrl;
     const filename = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
@@ -284,9 +304,8 @@ el("voice-form").addEventListener("submit", async event => {
 
 options(model, models);
 options(speaker, voices);
-el("engineHint").textContent = "Hindi and Roman Hindi narration through FreeLLMAPI.";
+el("engineHint").textContent = "Hindi and Roman Hindi narration. Your key stays in this tab and is sent to Google for generation.";
 countWords();
 setBusy(false);
 updateStatus();
-setInterval(updateStatus, 12000);
-window.addEventListener("focus", updateStatus);
+
