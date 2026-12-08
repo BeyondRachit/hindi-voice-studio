@@ -15,6 +15,7 @@ const voices = [["Puck", "Puck"], ["Kore", "Kore"], ["Charon", "Charon"]];
 const sampleScript = "नमस्ते! एक मिनट रुकिए, गहरी साँस लीजिए, और फिर आराम से शुरुआत कीजिए।";
 let resultUrl = null;
 let busy = false;
+let online = false;
 
 function options(select, items) {
   select.replaceChildren(...items.map(([value, label]) => new Option(label, value)));
@@ -69,13 +70,13 @@ function showProgress(id, label) {
 
 function setBusy(busy) {
   for (const id of ["draftBtn", "renderBtn", "uploadBtn", "clear", "sampleScript", "engine", "model", "speaker", "style"]) {
-    el(id).disabled = busy;
+    el(id).disabled = busy || (!online && ["draftBtn", "renderBtn"].includes(id));
   }
   script.readOnly = busy;
 }
 
 function autoGenerate() {
-  if (el("autoRender").checked && script.value.trim()) el("voice-form").requestSubmit();
+  if (online && el("autoRender").checked && script.value.trim()) el("voice-form").requestSubmit();
 }
 
 async function importText(file) {
@@ -142,9 +143,13 @@ async function updateStatus() {
     const response = await fetch("/api/status");
     if (!response.ok) throw new Error();
     const status = await response.json();
-    el("routerStatus").classList.toggle("ready", status.router);
-    el("routerStatus").textContent = status.router ? "FreeLLMAPI configured" : "Cloud setup pending";
+    online = status.router === true;
+    setBusy(busy);
+    el("routerStatus").classList.toggle("ready", online);
+    el("routerStatus").textContent = status.router ? "FreeLLMAPI online" : "FreeLLMAPI offline";
   } catch {
+    online = false;
+    setBusy(busy);
     el("routerStatus").classList.remove("ready");
     el("routerStatus").textContent = "Studio disconnected";
   }
@@ -281,5 +286,7 @@ options(model, models);
 options(speaker, voices);
 el("engineHint").textContent = "Hindi and Roman Hindi narration through FreeLLMAPI.";
 countWords();
+setBusy(false);
 updateStatus();
+setInterval(updateStatus, 12000);
 window.addEventListener("focus", updateStatus);
