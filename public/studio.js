@@ -308,4 +308,3 @@ el("engineHint").textContent = "Hindi and Roman Hindi narration. Your key stays 
 countWords();
 setBusy(false);
 updateStatus();
-
