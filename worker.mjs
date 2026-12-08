@@ -130,7 +130,7 @@ async function render(body, key) {
     .flatMap(step => step.content ?? []).findLast(part => part.type === "audio")?.data;
   let bytes;
   try {
-    if (audio) bytes = Uint8Array.fromBase64(audio);
+    if (audio) bytes = Uint8Array.from(atob(audio), character => character.charCodeAt(0));
   } catch {
     // Report invalid upstream audio using the same response as missing audio.
   }
@@ -163,3 +163,4 @@ export default {
     return pathname === "/api/draft" ? draft(body, env.GEMINI_API_KEY) : render(body, env.GEMINI_API_KEY);
   },
 };
+
