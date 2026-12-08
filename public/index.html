@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Studio</title>
+<link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script>
+</head>
+<body>
+<header class="top"><div class="shell mast">
+  <h1>Voice Studio</h1>
+  <span class="status" id="routerStatus" role="status">Checking cloud setup</span>
+</div></header>
+<main class="shell">
+  <div class="panel access"><label for="accessToken">Studio passphrase</label><input id="accessToken" type="password" maxlength="256" autocomplete="current-password" placeholder="Enter your private passphrase"></div>
+  <div class="grid">
+    <section class="panel editor" aria-labelledby="script-title">
+      <header class="panel-head">
+        <div><h2 id="script-title">Script</h2><p id="fileName">Paste Hindi or Roman Hindi, or import a UTF-8 .txt file.</p></div>
+        <button type="button" class="quiet" id="uploadBtn">Upload .txt</button>
+        <input id="upload" type="file" accept=".txt,text/plain" hidden>
+      </header>
+      <div class="script-label"><label for="script">Narration text</label><button type="button" id="clear" class="text-button">Clear</button></div>
+      <textarea id="script" maxlength="5000" spellcheck="false" lang="hi" placeholder="अपनी स्क्रिप्ट यहाँ पेस्ट करें…"></textarea>
+      <div class="editor-footer">
+        <span id="count">0 words</span>
+        <div><button type="button" id="sampleScript" class="text-button">Try sample</button><button type="button" id="copy" class="text-button">Copy text</button><button type="button" id="downloadScript" class="text-button" disabled>Download TXT</button></div>
+      </div>
+      <details class="draft">
+        <summary>Draft a 40–50 sec script</summary>
+        <form id="draft-form">
+          <label for="topic">Topic</label>
+          <div class="draft-row"><input id="topic" placeholder="Tambora aur 1816 ki gayab garmi" maxlength="400" required><button id="draftBtn" type="submit">Draft script</button></div>
+          <label for="facts">Verified facts or story notes (optional)</label>
+          <textarea id="facts" maxlength="1600" rows="3" placeholder="Dates, cause and effect, and any details the script must preserve."></textarea>
+        </form>
+      </details>
+      <div class="feedback" id="draftStatus" aria-live="polite"></div>
+    </section>
+    <div class="side">
+      <section class="panel voice" aria-labelledby="voice-title">
+        <header class="panel-head"><div><h2 id="voice-title">Voice settings</h2></div></header>
+        <form id="voice-form">
+          <select id="engine" hidden aria-label="Engine"><option value="google">Gemini</option></select>
+          <div id="modelGroup"><label for="model">Model</label><select id="model"></select></div>
+          <div class="paired"><div id="voiceGroup"><label for="speaker">Voice</label><select id="speaker"></select></div><div id="styleGroup"><label for="style">Delivery</label><select id="style"><option value="warm">Warm</option><option value="calm">Calm</option><option value="upbeat" selected>Upbeat</option></select></div></div>
+          <p id="engineHint" class="hint"></p>
+          <label class="toggle" for="autoRender"><input type="checkbox" id="autoRender"><span>Generate on paste or upload</span></label>
+          <button type="submit" class="primary" id="renderBtn">Generate WAV</button>
+          <a id="downloadWav" class="quiet" hidden download>Download WAV</a>
+        </form>
+        <div class="feedback" id="renderStatus" aria-live="polite"></div>
+      </section>
+      <section class="panel playback" aria-labelledby="play-title">
+        <header class="panel-head"><div><h2 id="play-title">Playback</h2><p id="trackName">Your generated audio will appear here.</p></div></header>
+        <audio id="player" controls preload="metadata" hidden aria-label="Voiceover playback"></audio>
+        <div class="play-actions"><a id="download" class="quiet" hidden download>Download WAV</a></div>
+      </section>
+    </div>
+  </div>
+  <footer><span>Cloud Studio</span></footer>
+</main>
+</body></html>
